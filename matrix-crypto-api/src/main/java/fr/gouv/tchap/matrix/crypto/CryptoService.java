@@ -1,7 +1,12 @@
 package fr.gouv.tchap.matrix.crypto;
 
-import fr.gouv.tchap.matrix.event.MatrixEvent;
 import java.util.concurrent.CompletionStage;
+
+import fr.gouv.tchap.matrix.client.MatrixRequestExecutor;
+import fr.gouv.tchap.matrix.event.MatrixEvent;
+import fr.gouv.tchap.matrix.exception.MatrixException;
+import fr.gouv.tchap.matrix.exception.MatrixServerException;
+import fr.gouv.tchap.matrix.exception.MatrixTransportException;
 
 /**
  * Chiffrement de bout en bout (Olm / Megolm) pour un appareil. Plusieurs
@@ -21,6 +26,16 @@ import java.util.concurrent.CompletionStage;
  * {@code m.room.encrypted} ; {@link #encrypt} pour tout envoi dans un salon
  * chiffré. Les implémentations sérialisent leurs opérations et ne bloquent
  * jamais le thread de l'appelant.
+ * 
+ * <p>
+ * Contrat d'erreur : en cas d'échec, chaque {@code CompletionStage} se termine
+ * exceptionnellement avec une {@link MatrixException}. Les erreurs propres au
+ * chiffrement (service non démarré, requête invalide, échec interne) sont des
+ * {@link CryptoException} ; les erreurs réseau et serveur rencontrées en
+ * passant par {@link MatrixRequestExecutor} ({@link MatrixTransportException},
+ * {@link MatrixServerException}) traversent l'implémentation telles quelles. Un
+ * {@link DecryptionResult.Status#MISSING_KEY} n'est pas une erreur : il est
+ * renvoyé comme résultat.
  */
 public interface CryptoService extends AutoCloseable {
 

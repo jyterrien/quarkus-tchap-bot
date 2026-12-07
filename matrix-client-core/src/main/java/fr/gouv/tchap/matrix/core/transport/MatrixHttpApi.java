@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import fr.gouv.tchap.matrix.auth.TokenProvider;
+import fr.gouv.tchap.matrix.client.MatrixRequestExecutor;
 import fr.gouv.tchap.matrix.core.auth.StaticTokenProvider;
+import fr.gouv.tchap.matrix.exception.MatrixException;
 import fr.gouv.tchap.matrix.exception.MatrixServerException;
 import fr.gouv.tchap.matrix.transport.HttpTransport;
 import fr.gouv.tchap.matrix.transport.TransportRequest;
@@ -13,6 +15,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
@@ -26,8 +29,12 @@ import java.util.function.Function;
  * Quand le serveur refuse le token (401 / M_UNKNOWN_TOKEN), la requête est
  * rejouée UNE fois avec le token renouvelé ; un second refus est transmis tel
  * quel.
+ *
+ * Implémente aussi {@link MatrixRequestExecutor} : les mêmes appels
+ * authentifiés (jeton, renouvellement, rejeu) sont offerts à l'implémentation
+ * du chiffrement, restreints à l'API client Matrix.
  */
-public class MatrixHttpApi {
+public class MatrixHttpApi implements MatrixRequestExecutor {
 
 	private static final String API_PREFIX = "/_matrix/client/v3";
 	private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -78,6 +85,61 @@ public class MatrixHttpApi {
 		String path = (authenticated ? "/_matrix/client/v1/media/download/" : "/_matrix/media/v3/download/")
 				+ encode(serverName) + "/" + encode(mediaId);
 		return authed(token -> transport.execute(TransportRequest.of("GET", path, token)));
+	}
+
+	/** Les appels de {@link #request} sont limités à l'API client. */
+	static final String EXECUTOR_PATH_PREFIX = "/_matrix/client/";
+
+	/**
+	 * Appel authentifié pour un tiers (l'implémentation du chiffrement) :
+	 * {@code GET}, {@code POST} ou {@code PUT}, sur un chemin de
+	 * {@code /_matrix/client/} seulement. Le tiers ne voit jamais le jeton, et ne
+	 * peut pas s'en servir ailleurs (média, API d'administration). Une requête
+	 * invalide échoue avec une {@link MatrixException}, comme les autres échecs.
+	 */
+	@Override
+	public CompletionStage<String> request(String method, String path, String jsonBody) {
+		final String checked;
+		try {
+			checked = checkExecutorPath(path);
+		} catch (MatrixException e) {
+			return CompletableFuture.failedFuture(e);
+		}
+		String body = jsonBody == null ? "{}" : jsonBody;
+		return switch (method == null ? "" : method) {
+			case "GET" -> jsonBody == null
+					? authed(token -> transport.get(checked, token))
+					: CompletableFuture.failedFuture(new MatrixException("A GET request cannot have a body"));
+			case "POST" -> authed(token -> transport.post(checked, token, body));
+			case "PUT" -> authed(token -> transport.put(checked, token, body));
+			default -> CompletableFuture.failedFuture(new MatrixException("Unsupported method: " + method));
+		};
+	}
+
+	/**
+	 * Chemin accepté : sous {@code /_matrix/client/}, sans segment {@code ..} (même
+	 * encodé), sans caractère de contrôle, espace, antislash ni fragment. Sans ce
+	 * contrôle, un {@code /_matrix/client/v3/../../_synapse/admin/...} sortirait du
+	 * périmètre avec le jeton du bot.
+	 */
+	static String checkExecutorPath(String path) {
+		if (path == null || !path.startsWith(EXECUTOR_PATH_PREFIX)) {
+			throw new MatrixException("Request path must start with " + EXECUTOR_PATH_PREFIX);
+		}
+		for (int i = 0; i < path.length(); i++) {
+			char c = path.charAt(i);
+			if (c <= 0x20 || c == 0x7f || c == '\\' || c == '#') {
+				throw new MatrixException("Request path contains a forbidden character");
+			}
+		}
+		int query = path.indexOf('?');
+		String pathOnly = (query < 0 ? path : path.substring(0, query)).toLowerCase(Locale.ROOT);
+		// Les points d'un identifiant (m.room.message) ne sont jamais encodés
+		if (pathOnly.contains("%2e") || pathOnly.contains("/../") || pathOnly.endsWith("/..")
+				|| pathOnly.contains("/./") || pathOnly.endsWith("/.")) {
+			throw new MatrixException("Request path contains a dot segment");
+		}
+		return path;
 	}
 
 	private static boolean isTokenRejected(Throwable ex) {
