@@ -11,6 +11,7 @@
     <modules>
         <module>matrix-transport-api</module>
         <module>matrix-client-api</module>
+        <module>matrix-crypto-api</module>
         <module>matrix-client-core</module>
         <module>matrix-transport-http</module>
         <module>quarkus-tchap-bot-parent</module>
@@ -74,6 +75,11 @@
             <dependency>
                 <groupId>fr.gouv.tchap</groupId>
                 <artifactId>matrix-client-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>fr.gouv.tchap</groupId>
+                <artifactId>matrix-crypto-api</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
