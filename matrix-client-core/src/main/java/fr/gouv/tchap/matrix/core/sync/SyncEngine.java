@@ -6,14 +6,18 @@ import static java.lang.System.Logger.Level.WARNING;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import fr.gouv.tchap.matrix.core.transport.MatrixHttpApi;
+import fr.gouv.tchap.matrix.crypto.CryptoService;
+import fr.gouv.tchap.matrix.crypto.DecryptionResult;
 import fr.gouv.tchap.matrix.event.MatrixEvent;
 import fr.gouv.tchap.matrix.exception.AuthenticationException;
 import fr.gouv.tchap.matrix.exception.RateLimitException;
 import fr.gouv.tchap.matrix.sync.SyncHealth;
 import fr.gouv.tchap.matrix.sync.SyncTokenStore;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,6 +26,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -36,6 +41,14 @@ import java.util.function.Consumer;
  * event_id sur une fenêtre bornée. Journalisation via System.Logger : aucune
  * dépendance, et redirigé automatiquement vers le logging de Quarkus (JBoss
  * LogManager) quand le module tourne dans Quarkus.
+ *
+ * <p>
+ * Avec un {@link CryptoService} ({@link #useCrypto}), chaque réponse est
+ * traitée dans cet ordre : {@code onSync} (les clés de salon arrivent avec les
+ * messages), réexamen des événements en attente de clé, déchiffrement puis
+ * livraison des nouveaux événements, un à un pour garder l'ordre. Le token
+ * n'avance et la boucle ne repart qu'une fois tout cela terminé : un arrêt en
+ * cours de route fait rejouer la réponse, sans perdre d'événement.
  */
 public class SyncEngine {
 
@@ -55,6 +68,23 @@ public class SyncEngine {
 	/** Bornes appliquées au délai demandé par le serveur lors d'un 429. */
 	private static final long MIN_RATE_LIMIT_DELAY_MS = 1_000;
 	private static final long MAX_RATE_LIMIT_DELAY_MS = 300_000;
+
+	/** Type des événements à déchiffrer. */
+	private static final String ENCRYPTED_TYPE = "m.room.encrypted";
+
+	/** Réponse déjà terminée, pour les étapes sans travail. */
+	private static final CompletionStage<Void> DONE = CompletableFuture.completedFuture(null);
+
+	/** Délai maximal d'une opération du chiffrement (onSync, decrypt). */
+	static final Duration CRYPTO_TIMEOUT = Duration.ofSeconds(60);
+
+	/** Événements en attente de clé : nombre et âge maximaux. */
+	static final int MAX_PENDING = 1_000;
+	static final Duration PENDING_MAX_AGE = Duration.ofMinutes(10);
+
+	/** Événement chiffré dont la clé n'est pas encore arrivée. */
+	private record Pending(MatrixEvent event, Instant since) {
+	}
 
 	private final MatrixHttpApi api;
 	private final SyncTokenStore tokenStore;
@@ -93,6 +123,15 @@ public class SyncEngine {
 	 * jamais modifié.
 	 */
 	private volatile Set<String> roomFilter = Collections.emptySet();
+
+	/** Null = pas de chiffrement. Jamais fermé par le moteur. */
+	private volatile CryptoService crypto;
+
+	/**
+	 * Événements chiffrés dont la clé manque, rejoués quand des événements
+	 * to-device arrivent. Non persistés : perdus à l'arrêt du processus.
+	 */
+	private final Deque<Pending> pending = new ConcurrentLinkedDeque<>();
 
 	public SyncEngine(MatrixHttpApi api, SyncTokenStore tokenStore, Consumer<MatrixEvent> eventConsumer) {
 		this(api, tokenStore, eventConsumer, 0);
@@ -225,12 +264,12 @@ public class SyncEngine {
 		if (!running.get())
 			return;
 		final long gen = generation.get();
-		api.sync(currentToken, syncTimeoutMs, initialLimit, roomFilter).thenAccept(response -> {
+		api.sync(currentToken, syncTimeoutMs, initialLimit, roomFilter).thenCompose(response -> {
 			if (isCurrent(gen)) {
-				handleResponse(response);
-			} else {
-				LOG.log(DEBUG, "Sync response ignored: engine stopped");
+				return handleResponse(response, gen);
 			}
+			LOG.log(DEBUG, "Sync response ignored: engine stopped");
+			return DONE;
 		}).exceptionally(ex -> {
 			Throwable cause = unwrap(ex);
 			if (!isCurrent(gen)) {
@@ -258,18 +297,34 @@ public class SyncEngine {
 		});
 	}
 
-	private void handleResponse(String response) {
+	/**
+	 * Traite une réponse /sync. Sans chiffrement, tout est synchrone. Avec, chaque
+	 * étape attend la précédente ; une panne (onSync, réponse invalide) fait
+	 * échouer l'ensemble, et la même réponse est redemandée avec le token précédent
+	 * : les événements déjà livrés sont écartés par la déduplication.
+	 */
+	private CompletionStage<Void> handleResponse(String response, long gen) {
 		String nextBatch = parser.extractNextBatch(response);
-		if (nextBatch != null && !nextBatch.isBlank()) {
-			List<MatrixEvent> events = parser.parseEvents(response);
-			LOG.log(DEBUG, "Sync OK: next_batch={0}, {1} event(s)", nextBatch, events.size());
-			for (MatrixEvent ev : events) {
-				// Le serveur filtre déjà ; on ne se fie pas à lui pour l'isolation par salon
-				if (!isWatched(ev.roomId()))
-					continue;
-				if (processedEventIds.add(ev.eventId())) {
-					deliver(ev);
-				}
+		if (nextBatch == null || nextBatch.isBlank()) {
+			completeCycle();
+			return DONE;
+		}
+		List<MatrixEvent> events = parser.parseEvents(response);
+		LOG.log(DEBUG, "Sync OK: next_batch={0}, {1} event(s)", nextBatch, events.size());
+		CryptoService service = crypto;
+		// Le chiffrement voit la réponse avant tout événement : les clés de salon
+		// arrivent dans le même /sync que les messages qu'elles ouvrent
+		CompletionStage<Void> prepared = service == null ? DONE : withCryptoTimeout(service.onSync(response));
+		return prepared.thenCompose(v -> {
+			expirePending();
+			return service != null && !pending.isEmpty() && parser.hasToDeviceEvents(response)
+					? retryPending(service, gen)
+					: DONE;
+		}).thenCompose(v -> processEvents(service, events, gen)).thenRun(() -> {
+			if (!isCurrent(gen)) {
+				// Arrêt (ou redémarrage) pendant le traitement : ni token, ni nouvelle boucle
+				LOG.log(DEBUG, "Sync response abandoned: engine stopped");
+				return;
 			}
 			handleInvites(response);
 			currentToken = nextBatch;
@@ -277,12 +332,156 @@ public class SyncEngine {
 				LOG.log(WARNING, "Could not save sync token", unwrap(ex));
 				return null;
 			});
-		}
-		// Réponse traitée jusqu'au bout : la boucle progresse
+			completeCycle();
+		});
+	}
+
+	/** Réponse traitée jusqu'au bout : la boucle progresse. */
+	private void completeCycle() {
 		lastSuccess = Instant.now();
 		lastError = null;
 		consecutiveFailures.set(0);
 		schedule(0);
+	}
+
+	/**
+	 * Active le chiffrement : les événements {@code m.room.encrypted} sont
+	 * déchiffrés avant livraison. À appeler avant {@link #start()} ; {@code null}
+	 * le désactive. Le moteur ne ferme jamais le service.
+	 */
+	public void useCrypto(CryptoService crypto) {
+		this.crypto = crypto;
+	}
+
+	/** Livre les événements un à un, dans l'ordre de la réponse. */
+	private CompletionStage<Void> processEvents(CryptoService service, List<MatrixEvent> events, long gen) {
+		CompletionStage<Void> chain = DONE;
+		for (MatrixEvent ev : events) {
+			chain = chain.thenCompose(v -> processEvent(service, ev, gen));
+		}
+		return chain;
+	}
+
+	private CompletionStage<Void> processEvent(CryptoService service, MatrixEvent ev, long gen) {
+		// Le serveur filtre déjà ; on ne se fie pas à lui pour l'isolation par salon
+		if (!isCurrent(gen) || !isWatched(ev.roomId()) || processedEventIds.contains(ev.eventId())) {
+			return DONE;
+		}
+		if (service == null || !ENCRYPTED_TYPE.equals(ev.type())) {
+			processedEventIds.add(ev.eventId());
+			deliver(ev);
+			return DONE;
+		}
+		return attemptDecrypt(service, ev).thenAccept(result -> {
+			if (!isCurrent(gen)) {
+				// Pas marqué traité : la réponse sera rejouée
+				return;
+			}
+			// Marqué traité seulement ici : un événement abandonné par un arrêt reste
+			// livrable au prochain démarrage
+			processedEventIds.add(ev.eventId());
+			switch (result.status()) {
+				case DECRYPTED -> deliverDecrypted(ev, result);
+				case MISSING_KEY -> enqueue(ev);
+				case FAILED -> LOG.log(WARNING, "Cannot decrypt event {0} in room {1}: {2}", ev.eventId(), ev.roomId(),
+						result.error());
+			}
+		});
+	}
+
+	/** Réexamine les événements en attente : une clé vient peut-être d'arriver. */
+	private CompletionStage<Void> retryPending(CryptoService service, long gen) {
+		CompletionStage<Void> chain = DONE;
+		for (Pending item : List.copyOf(pending)) {
+			chain = chain.thenCompose(v -> {
+				if (!isCurrent(gen) || !pending.contains(item)) {
+					return DONE;
+				}
+				return attemptDecrypt(service, item.event()).thenAccept(result -> {
+					if (!isCurrent(gen)) {
+						return;
+					}
+					switch (result.status()) {
+						case DECRYPTED -> {
+							pending.remove(item);
+							deliverDecrypted(item.event(), result);
+						}
+						case MISSING_KEY -> {
+							// toujours pas de clé : reste en attente
+						}
+						case FAILED -> {
+							pending.remove(item);
+							LOG.log(WARNING, "Cannot decrypt event {0} in room {1}: {2}", item.event().eventId(),
+									item.event().roomId(), result.error());
+						}
+					}
+				});
+			});
+		}
+		return chain;
+	}
+
+	/**
+	 * Déchiffre un événement. N'échoue jamais : une exception ou un dépassement de
+	 * délai deviennent un {@link DecryptionResult.Status#FAILED}, pour qu'un
+	 * événement illisible ne bloque pas les suivants.
+	 */
+	private CompletionStage<DecryptionResult> attemptDecrypt(CryptoService service, MatrixEvent ev) {
+		try {
+			return withCryptoTimeout(service.decrypt(ev)).handle((result, ex) -> {
+				if (ex != null) {
+					return DecryptionResult.failed(describe(unwrap(ex)));
+				}
+				return result != null ? result : DecryptionResult.failed("no decryption result");
+			});
+		} catch (RuntimeException e) {
+			return CompletableFuture.completedFuture(DecryptionResult.failed(describe(e)));
+		}
+	}
+
+	private void deliverDecrypted(MatrixEvent envelope, DecryptionResult result) {
+		MatrixEvent clear;
+		try {
+			clear = parser.decrypted(envelope, result.eventType(), result.contentJson());
+		} catch (RuntimeException e) {
+			LOG.log(WARNING, "Decrypted event {0} in room {1} is unusable: {2}", envelope.eventId(), envelope.roomId(),
+					e.getMessage());
+			return;
+		}
+		deliver(clear);
+	}
+
+	/**
+	 * Borne la durée d'une opération du chiffrement : un service bloqué fait
+	 * échouer la réponse (nouvel essai) au lieu de figer la boucle. La copie évite
+	 * de modifier le futur de l'appelé.
+	 */
+	private static <T> CompletionStage<T> withCryptoTimeout(CompletionStage<T> stage) {
+		return stage.toCompletableFuture().copy().orTimeout(CRYPTO_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+	}
+
+	private void enqueue(MatrixEvent ev) {
+		while (pending.size() >= MAX_PENDING) {
+			Pending dropped = pending.pollFirst();
+			if (dropped == null) {
+				break;
+			}
+			LOG.log(WARNING, "Too many events waiting for a key: dropping event {0}", dropped.event().eventId());
+		}
+		pending.addLast(new Pending(ev, Instant.now()));
+		LOG.log(DEBUG, "Event {0} waits for its room key", ev.eventId());
+	}
+
+	private void expirePending() {
+		Instant limit = Instant.now().minus(PENDING_MAX_AGE);
+		pending.removeIf(item -> {
+			boolean expired = item.since().isBefore(limit);
+			if (expired) {
+				LOG.log(WARNING, "No key received for event {0} in room {1}: giving up", item.event().eventId(),
+						item.event().roomId());
+			}
+			return expired;
+		});
 	}
 
 	/**

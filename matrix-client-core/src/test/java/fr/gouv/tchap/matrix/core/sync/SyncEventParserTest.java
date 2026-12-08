@@ -161,4 +161,38 @@ class SyncEventParserTest {
 
 		assertNull(event.threadRootId());
 	}
+
+	@Test
+	void hasToDeviceEvents_detectsNonEmptyToDevice() {
+		assertTrue(parser.hasToDeviceEvents("{\"next_batch\":\"s\",\"to_device\":{\"events\":[{\"type\":\"x\"}]}}"));
+		assertFalse(parser.hasToDeviceEvents("{\"next_batch\":\"s\",\"to_device\":{\"events\":[]}}"));
+		assertFalse(parser.hasToDeviceEvents("{\"next_batch\":\"s\"}"));
+	}
+
+	@Test
+	void decrypted_takesEnvelopeIdentityAndClearTypeContentAndRelations() {
+		MatrixEvent envelope = new MatrixEvent("$e", "!r:s", "@u:s", "m.room.encrypted", "{\"ciphertext\":\"x\"}",
+				Instant.ofEpochMilli(5), null, null, null);
+
+		MatrixEvent clear = parser.decrypted(envelope, "m.room.message",
+				"{\"body\":\"hi\",\"m.relates_to\":{\"rel_type\":\"m.thread\",\"event_id\":\"$root\"}}");
+
+		assertEquals("$e", clear.eventId());
+		assertEquals("!r:s", clear.roomId());
+		assertEquals("@u:s", clear.sender());
+		assertEquals(Instant.ofEpochMilli(5), clear.timestamp());
+		assertEquals("m.room.message", clear.type());
+		assertTrue(clear.content().contains("\"body\":\"hi\""));
+		assertEquals("$root", clear.threadRootId());
+	}
+
+	@Test
+	void decrypted_rejectsMissingTypeAndNonObjectContent() {
+		MatrixEvent envelope = new MatrixEvent("$e", "!r:s", "@u:s", "m.room.encrypted", "{}", Instant.EPOCH, null,
+				null, null);
+		assertThrows(IllegalArgumentException.class, () -> parser.decrypted(envelope, null, "{}"));
+		assertThrows(IllegalArgumentException.class, () -> parser.decrypted(envelope, "m.room.message", "not json"));
+		assertThrows(IllegalArgumentException.class, () -> parser.decrypted(envelope, "m.room.message", "[1]"));
+		assertThrows(IllegalArgumentException.class, () -> parser.decrypted(envelope, "m.room.message", null));
+	}
 }

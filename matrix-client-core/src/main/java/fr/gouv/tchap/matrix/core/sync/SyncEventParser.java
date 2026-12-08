@@ -79,6 +79,46 @@ public class SyncEventParser {
 		return target.isTextual() && !target.asText().isBlank() ? target.asText() : null;
 	}
 
+	/**
+	 * Vrai si la réponse porte des événements to-device : c'est par eux que
+	 * arrivent les clés de salon, qui peuvent débloquer des événements en attente.
+	 */
+	public boolean hasToDeviceEvents(String json) {
+		try {
+			JsonNode events = mapper.readTree(json).path("to_device").path("events");
+			return events.isArray() && !events.isEmpty();
+		} catch (Exception e) {
+			throw new RuntimeException("Invalid /sync response", e);
+		}
+	}
+
+	/**
+	 * Événement clair reconstruit à partir de l'événement chiffré reçu et de son
+	 * contenu déchiffré : identifiant, salon, expéditeur et date viennent de
+	 * l'enveloppe (le serveur), le type et le contenu du déchiffrement. Les
+	 * relations (thread, réponse, édition) sont relues dans le contenu clair : à
+	 * l'extérieur, elles ne sont pas fiables.
+	 *
+	 * @throws IllegalArgumentException
+	 *             si le type manque ou si le contenu n'est pas un objet JSON
+	 */
+	public MatrixEvent decrypted(MatrixEvent envelope, String type, String contentJson) {
+		if (type == null || type.isBlank()) {
+			throw new IllegalArgumentException("Decrypted event has no type");
+		}
+		JsonNode content;
+		try {
+			content = mapper.readTree(contentJson);
+		} catch (Exception e) {
+			throw new IllegalArgumentException("Decrypted content is not valid JSON", e);
+		}
+		if (content == null || !content.isObject()) {
+			throw new IllegalArgumentException("Decrypted content is not a JSON object");
+		}
+		return new MatrixEvent(envelope.eventId(), envelope.roomId(), envelope.sender(), type, content.toString(),
+				envelope.timestamp(), threadRootOf(content), replyToOf(content), replacesOf(content));
+	}
+
 	public List<MatrixEvent> parseEvents(String json) {
 		List<MatrixEvent> events = new ArrayList<>();
 		try {
