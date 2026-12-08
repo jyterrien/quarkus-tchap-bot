@@ -39,7 +39,8 @@ public class TchapReadinessCheck implements HealthCheck {
 		boolean up = !syncEnabled || status == ClientStatus.RUNNING;
 
 		HealthCheckResponseBuilder r = HealthCheckResponse.named("tchap-bot").status(up)
-				.withData("status", status.name()).withData("sync-enabled", syncEnabled);
+				.withData("status", status.name()).withData("sync-enabled", syncEnabled)
+				.withData("crypto-enabled", config.crypto().enabled());
 
 		for (TchapRoom room : rooms.all()) {
 			r.withData("room " + room.name(), room.isAvailable());

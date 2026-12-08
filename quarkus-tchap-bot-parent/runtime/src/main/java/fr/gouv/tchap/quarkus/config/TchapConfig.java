@@ -70,7 +70,7 @@ public interface TchapConfig {
 	BotConfig bot();
 
 	/**
-	 * Configuration du chiffrement (E2EE, hors MVP).
+	 * Configuration du chiffrement de bout en bout.
 	 */
 	CryptoConfig crypto();
 
@@ -258,9 +258,65 @@ public interface TchapConfig {
 	interface CryptoConfig {
 
 		/**
-		 * Active le chiffrement de bout en bout (non supporté au MVP).
+		 * Active le chiffrement de bout en bout (Olm/Megolm) : les messages reçus des
+		 * salons chiffrés sont déchiffrés, ceux qu'on y envoie sont chiffrés. Demande
+		 * la synchronisation active et une implémentation du chiffrement sur le
+		 * classpath (ou un bean {@code CryptoService} fourni par l'application).
+		 * L'identité cryptographique est liée à l'appareil : il doit rester le même
+		 * d'un démarrage à l'autre quand {@code store=file}.
 		 */
 		@WithDefault("false")
 		boolean enabled();
+
+		/**
+		 * Nom de l'implémentation à utiliser (ex. {@code wasm-jvm}) quand plusieurs
+		 * sont sur le classpath ; à défaut, la première disponible. Sans effet si
+		 * l'application fournit son propre bean {@code CryptoService}.
+		 */
+		Optional<String> implementation();
+
+		/**
+		 * Stockage de l'état du chiffrement (identité de l'appareil, sessions, clés de
+		 * salon). {@code file} (défaut) : voir {@code store-path} ; l'appareil doit
+		 * être conservé (mode {@code token}, ou mode {@code password} avec
+		 * {@code auth.store=file}). {@code memory} : état perdu à l'arrêt, donc
+		 * réservé au mode {@code password} avec {@code auth.store=memory} (nouvel
+		 * appareil à chaque démarrage). Pour un autre stockage, fournir son propre
+		 * bean {@code CryptoStateStore} : il remplace celui de l'extension.
+		 */
+		@WithDefault("file")
+		StoreType store();
+
+		/**
+		 * Répertoire de l'état du chiffrement quand {@code store=file}. Il contient les
+		 * clés de l'appareil : le créer hors du dépôt, réservé à son propriétaire, et
+		 * ne jamais le partager entre deux instances.
+		 */
+		@WithName("store-path")
+		@WithDefault(".tchap/crypto")
+		String storePath();
+
+		/**
+		 * Clé de chiffrement des secrets de l'état (32 octets encodés en base64, par
+		 * exemple {@code openssl rand -base64 32}). Obligatoire avec {@code store=file}.
+		 * À fournir par variable d'environnement ou secret, jamais en clair dans un
+		 * fichier versionné, ni stockée à côté de l'état. La perdre revient à perdre
+		 * l'identité de l'appareil.
+		 */
+		@WithName("store-key")
+		Optional<String> storeKey();
+
+		/**
+		 * Délai maximal de démarrage du bot quand le chiffrement est actif : il couvre
+		 * le chargement du module de chiffrement, la création de l'identité et la
+		 * publication des clés, en plus de la connexion.
+		 */
+		@WithName("start-timeout")
+		@WithDefault("2M")
+		Duration startTimeout();
+
+		enum StoreType {
+			MEMORY, FILE
+		}
 	}
 }

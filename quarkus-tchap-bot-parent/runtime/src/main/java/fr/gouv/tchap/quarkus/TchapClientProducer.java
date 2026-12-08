@@ -7,16 +7,22 @@ import fr.gouv.tchap.matrix.core.auth.FileCredentialStore;
 import fr.gouv.tchap.matrix.core.auth.InMemoryCredentialStore;
 import fr.gouv.tchap.matrix.core.auth.PasswordTokenProvider;
 import fr.gouv.tchap.matrix.core.auth.StaticTokenProvider;
+import fr.gouv.tchap.matrix.core.client.CryptoOptions;
 import fr.gouv.tchap.matrix.core.client.DefaultMatrixClient;
 import fr.gouv.tchap.matrix.core.client.MatrixClientOptions;
+import fr.gouv.tchap.matrix.core.crypto.FileCryptoStateStore;
+import fr.gouv.tchap.matrix.core.crypto.InMemoryCryptoStateStore;
 import fr.gouv.tchap.matrix.core.sync.FileSyncTokenStore;
 import fr.gouv.tchap.matrix.core.sync.InMemorySyncTokenStore;
+import fr.gouv.tchap.matrix.crypto.CryptoService;
+import fr.gouv.tchap.matrix.crypto.CryptoStateStore;
 import fr.gouv.tchap.matrix.event.MatrixEvent;
 import fr.gouv.tchap.matrix.sync.SyncTokenStore;
 import fr.gouv.tchap.matrix.transport.HttpTransport;
 import fr.gouv.tchap.matrix.transport.http.HttpTransportOptions;
 import fr.gouv.tchap.matrix.transport.http.VertxHttpTransport;
 import fr.gouv.tchap.quarkus.config.TchapConfig;
+import fr.gouv.tchap.quarkus.crypto.TchapCryptoValidation;
 import fr.gouv.tchap.quarkus.events.TchapEventPublisher;
 import fr.gouv.tchap.quarkus.events.TchapMessageMapper;
 import io.quarkus.arc.DefaultBean;
@@ -24,6 +30,7 @@ import io.quarkus.runtime.Startup;
 import io.vertx.core.Vertx;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Disposes;
+import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Singleton;
 import java.nio.file.Path;
@@ -64,6 +71,22 @@ public class TchapClientProducer {
 		return switch (config.auth().store()) {
 			case MEMORY -> new InMemoryCredentialStore();
 			case FILE -> new FileCredentialStore(Path.of(config.auth().storePath()));
+		};
+	}
+
+	/**
+	 * Magasin de l'état du chiffrement selon {@code quarkus.tchap.crypto.store}.
+	 * Créé seulement quand le chiffrement est actif (il n'est demandé que par
+	 * {@code Instance#get}). {@code @DefaultBean} : une application peut fournir son
+	 * propre bean CryptoStateStore, qui remplace alors celui-ci.
+	 */
+	@Produces
+	@Singleton
+	@DefaultBean
+	public CryptoStateStore cryptoStateStore(TchapConfig config) {
+		return switch (config.crypto().store()) {
+			case MEMORY -> new InMemoryCryptoStateStore();
+			case FILE -> new FileCryptoStateStore(Path.of(config.crypto().storePath()));
 		};
 	}
 
@@ -121,6 +144,10 @@ public class TchapClientProducer {
 		closeQuietly(store);
 	}
 
+	void disposeCryptoStateStore(@Disposes CryptoStateStore store) {
+		closeQuietly(store);
+	}
+
 	private static void closeQuietly(Object store) {
 		if (store instanceof AutoCloseable closeable) {
 			try {
@@ -135,7 +162,8 @@ public class TchapClientProducer {
 	@Singleton
 	@Startup
 	public MatrixClient matrixClient(TchapConfig config, HttpTransport httpTransport, SyncTokenStore tokenStore,
-			CredentialStore credentialStore, TchapEventPublisher publisher) {
+			CredentialStore credentialStore, TchapEventPublisher publisher, Instance<CryptoService> cryptoServices,
+			Instance<CryptoStateStore> cryptoStores) {
 		String userId = config.userId().orElse(null);
 		TokenProvider tokens;
 		// Identifiant du bot pour ignorer ses propres messages : en mode password,
@@ -184,6 +212,24 @@ public class TchapClientProducer {
 		MatrixClientOptions options = new MatrixClientOptions(config.sync().initialLimit(), config.sync().timeout(),
 				config.bot().autoJoinInvitedRooms());
 
-		return new DefaultMatrixClient(httpTransport, tokens, userId, tokenStore, consumer, options);
+		CryptoOptions crypto = cryptoOptions(config, cryptoServices, cryptoStores);
+		return new DefaultMatrixClient(httpTransport, tokens, userId, tokenStore, consumer, options, crypto);
+	}
+
+	/**
+	 * Chiffrement de bout en bout : {@code null} s'il est désactivé. Sinon la
+	 * configuration est vérifiée (démarrage en échec avec toutes les erreurs), puis
+	 * le service est celui de l'application s'il y en a un (jamais fermé par le
+	 * client), à défaut celui du classpath.
+	 */
+	static CryptoOptions cryptoOptions(TchapConfig config, Instance<CryptoService> services,
+			Instance<CryptoStateStore> stores) {
+		if (!config.crypto().enabled()) {
+			return null;
+		}
+		TchapCryptoValidation.validate(config);
+		CryptoService service = services.isUnsatisfied() ? null : services.get();
+		return new CryptoOptions(service, config.crypto().implementation().orElse(null), stores.get(),
+				TchapCryptoValidation.decodeKey(config));
 	}
 }

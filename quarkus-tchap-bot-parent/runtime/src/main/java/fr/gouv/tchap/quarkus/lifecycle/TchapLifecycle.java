@@ -10,6 +10,7 @@ import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import org.jboss.logging.Logger;
@@ -52,7 +53,7 @@ public class TchapLifecycle {
 		}
 		LOG.info("Starting Tchap bot");
 		try {
-			client.start().toCompletableFuture().get(START_TIMEOUT_SEC, TimeUnit.SECONDS);
+			client.start().toCompletableFuture().get(startTimeout().toMillis(), TimeUnit.MILLISECONDS);
 			syncStarted = true;
 			LOG.info("Tchap bot started");
 		} catch (Exception e) {
@@ -76,7 +77,9 @@ public class TchapLifecycle {
 		}
 		// Même sans synchronisation : le bot a pu se connecter pour envoyer des
 		// messages
-		if (shouldLogout(config.auth().mode(), config.auth().logoutOnShutdown(), credentials)) {
+		boolean deviceBoundCrypto = config.crypto().enabled()
+				&& config.crypto().store() == TchapConfig.CryptoConfig.StoreType.FILE;
+		if (shouldLogout(config.auth().mode(), config.auth().logoutOnShutdown(), credentials, deviceBoundCrypto)) {
 			logout();
 		}
 	}
@@ -90,10 +93,28 @@ public class TchapLifecycle {
 	 * magasin.
 	 */
 	static boolean shouldLogout(TchapConfig.AuthConfig.Mode mode, Optional<Boolean> configured, CredentialStore store) {
+		return shouldLogout(mode, configured, store, false);
+	}
+
+	/**
+	 * Comme ci-dessus ; {@code deviceBoundCrypto} : l'état du chiffrement est
+	 * conservé et lié à l'appareil. Fermer la session supprimerait l'appareil sur
+	 * le serveur et rendrait cet état inutilisable : sans réglage explicite, on ne
+	 * ferme alors pas la session.
+	 */
+	static boolean shouldLogout(TchapConfig.AuthConfig.Mode mode, Optional<Boolean> configured, CredentialStore store,
+			boolean deviceBoundCrypto) {
 		if (mode != TchapConfig.AuthConfig.Mode.PASSWORD) {
 			return false;
 		}
-		return configured.orElseGet(() -> store instanceof InMemoryCredentialStore);
+		return configured.orElseGet(() -> !deviceBoundCrypto && store instanceof InMemoryCredentialStore);
+	}
+
+	/**
+	 * Délai de démarrage : plus long avec le chiffrement (module, identité, clés).
+	 */
+	private Duration startTimeout() {
+		return config.crypto().enabled() ? config.crypto().startTimeout() : Duration.ofSeconds(START_TIMEOUT_SEC);
 	}
 
 	private void logout() {
