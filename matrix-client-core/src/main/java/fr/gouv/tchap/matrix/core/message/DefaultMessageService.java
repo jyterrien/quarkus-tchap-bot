@@ -3,7 +3,9 @@ package fr.gouv.tchap.matrix.core.message;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import fr.gouv.tchap.matrix.core.crypto.RoomEncryptionState;
 import fr.gouv.tchap.matrix.core.transport.MatrixHttpApi;
+import fr.gouv.tchap.matrix.crypto.CryptoService;
 import fr.gouv.tchap.matrix.exception.MatrixException;
 import fr.gouv.tchap.matrix.message.MessageReceipt;
 import fr.gouv.tchap.matrix.message.MediaAttachment;
@@ -11,6 +13,7 @@ import fr.gouv.tchap.matrix.message.MessageService;
 import fr.gouv.tchap.matrix.message.OutgoingMessage;
 import fr.gouv.tchap.matrix.message.TransactionIdGenerator;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 public class DefaultMessageService implements MessageService {
@@ -20,9 +23,53 @@ public class DefaultMessageService implements MessageService {
 	private final MatrixHttpApi api;
 	private final TransactionIdGenerator txnGenerator;
 
+	/** Null sans chiffrement : tout part en clair, comme avant. */
+	private final RoomEncryptionState encryption;
+	private final CryptoService crypto;
+
 	public DefaultMessageService(MatrixHttpApi api, TransactionIdGenerator txnGenerator) {
+		this(api, txnGenerator, null, null);
+	}
+
+	/**
+	 * Avec chiffrement : dans un salon chiffré, messages, éditions et réactions
+	 * partent en {@code m.room.encrypted} (les suppressions ne sont jamais
+	 * chiffrées). Si la nature du salon ne peut être établie, l'envoi échoue.
+	 */
+	public DefaultMessageService(MatrixHttpApi api, TransactionIdGenerator txnGenerator, RoomEncryptionState encryption,
+			CryptoService crypto) {
 		this.api = api;
 		this.txnGenerator = txnGenerator;
+		this.encryption = encryption;
+		this.crypto = crypto;
+	}
+
+	/**
+	 * Envoie un événement de salon, chiffré si le salon l'est. {@code attachment} :
+	 * le contenu référence un fichier déjà téléversé, en clair : les pièces jointes
+	 * chiffrées ne sont pas gérées, l'envoi dans un salon chiffré est donc refusé
+	 * plutôt que de laisser croire que le fichier est protégé.
+	 */
+	private CompletionStage<String> sendRoomEvent(String roomId, String eventType, String txnId, String contentJson,
+			boolean attachment) {
+		if (encryption == null) {
+			return api.sendEvent(roomId, eventType, txnId, contentJson);
+		}
+		return encryption.isEncrypted(roomId).thenCompose(encrypted -> {
+			if (!encrypted) {
+				return api.sendEvent(roomId, eventType, txnId, contentJson);
+			}
+			if (attachment) {
+				return CompletableFuture.<String>failedFuture(new MatrixException(
+						"Sending a media message to an encrypted room is not supported: the file would be stored unencrypted"));
+			}
+			if (crypto == null) {
+				return CompletableFuture.<String>failedFuture(
+						new MatrixException("Room " + roomId + " is encrypted but no encryption service is available"));
+			}
+			return crypto.encrypt(roomId, eventType, contentJson).thenCompose(
+					encryptedContent -> api.sendEvent(roomId, "m.room.encrypted", txnId, encryptedContent));
+		});
 	}
 
 	@Override
@@ -49,7 +96,7 @@ public class DefaultMessageService implements MessageService {
 	public CompletionStage<MessageReceipt> send(String roomId, OutgoingMessage message) {
 		Objects.requireNonNull(message, "message is required");
 		String txnId = txnGenerator.next();
-		return api.sendMessage(roomId, txnId, toContent(message).toString())
+		return sendRoomEvent(roomId, "m.room.message", txnId, toContent(message).toString(), message.media() != null)
 				.thenApply(response -> new MessageReceipt(extractEventId(response)));
 	}
 
@@ -64,7 +111,7 @@ public class DefaultMessageService implements MessageService {
 			throw new IllegalArgumentException("Editing a media message is not supported");
 		}
 		String txnId = txnGenerator.next();
-		return api.sendMessage(roomId, txnId, toEditContent(eventId, newContent).toString())
+		return sendRoomEvent(roomId, "m.room.message", txnId, toEditContent(eventId, newContent).toString(), false)
 				.thenApply(response -> new MessageReceipt(extractEventId(response)));
 	}
 
@@ -78,7 +125,7 @@ public class DefaultMessageService implements MessageService {
 		relatesTo.put("rel_type", "m.annotation");
 		relatesTo.put("event_id", eventId);
 		relatesTo.put("key", key);
-		return api.sendEvent(roomId, "m.reaction", txnId, content.toString())
+		return sendRoomEvent(roomId, "m.reaction", txnId, content.toString(), false)
 				.thenApply(response -> new MessageReceipt(extractEventId(response)));
 	}
 

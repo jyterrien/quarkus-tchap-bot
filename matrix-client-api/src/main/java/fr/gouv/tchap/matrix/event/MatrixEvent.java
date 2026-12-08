@@ -23,14 +23,28 @@ import java.time.Instant;
  *            édition), ou {@code null}. Le contenu du message modifié est dans
  *            {@code content.m.new_content} ; {@code content.body} n'en est
  *            qu'une version de repli préfixée de « * ».
+ * @param encrypted
+ *            vrai si l'événement a été reçu chiffré ({@code m.room.encrypted})
+ *            et que {@code type} et {@code content} sont le résultat du
+ *            déchiffrement. {@code false} pour un événement reçu en clair.
  */
 public record MatrixEvent(String eventId, String roomId, String sender, String type, // ex: "m.room.message"
 		String content, // JSON brut du contenu
 		Instant timestamp, // origin_server_ts converti
 		String threadRootId, // racine du thread, null hors thread
 		String replyToEventId, // événement visé par la réponse, null si ce n'en est pas une
-		String replacesEventId // message remplacé par cette édition, null si ce n'en est pas une
+		String replacesEventId, // message remplacé par cette édition, null si ce n'en est pas une
+		boolean encrypted // reçu chiffré, puis déchiffré
 ) {
+
+	/**
+	 * Événement reçu en clair (signature antérieure à la prise en charge du
+	 * chiffrement).
+	 */
+	public MatrixEvent(String eventId, String roomId, String sender, String type, String content, Instant timestamp,
+			String threadRootId, String replyToEventId, String replacesEventId) {
+		this(eventId, roomId, sender, type, content, timestamp, threadRootId, replyToEventId, replacesEventId, false);
+	}
 
 	/**
 	 * Événement hors thread et sans réponse (conserve la signature antérieure à la

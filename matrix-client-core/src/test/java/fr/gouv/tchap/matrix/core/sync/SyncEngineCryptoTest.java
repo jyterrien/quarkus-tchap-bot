@@ -115,6 +115,7 @@ class SyncEngineCryptoTest {
 		assertEquals("m.room.message", ev.type());
 		assertTrue(ev.content().contains("\"body\":\"hi\""));
 		assertEquals("$root", ev.threadRootId());
+		assertTrue(ev.encrypted());
 	}
 
 	@Test
@@ -142,6 +143,7 @@ class SyncEngineCryptoTest {
 
 		assertEquals(1, delivered.size());
 		assertEquals("m.room.message", delivered.get(0).type());
+		assertFalse(delivered.get(0).encrypted());
 		assertFalse(crypto.calls.stream().anyMatch(c -> c.startsWith("decrypt")));
 	}
 

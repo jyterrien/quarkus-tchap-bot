@@ -97,7 +97,8 @@ public class SyncEventParser {
 	 * contenu déchiffré : identifiant, salon, expéditeur et date viennent de
 	 * l'enveloppe (le serveur), le type et le contenu du déchiffrement. Les
 	 * relations (thread, réponse, édition) sont relues dans le contenu clair : à
-	 * l'extérieur, elles ne sont pas fiables.
+	 * l'extérieur, elles ne sont pas fiables. L'événement rendu est marqué
+	 * {@link MatrixEvent#encrypted() chiffré}.
 	 *
 	 * @throws IllegalArgumentException
 	 *             si le type manque ou si le contenu n'est pas un objet JSON
@@ -116,7 +117,7 @@ public class SyncEventParser {
 			throw new IllegalArgumentException("Decrypted content is not a JSON object");
 		}
 		return new MatrixEvent(envelope.eventId(), envelope.roomId(), envelope.sender(), type, content.toString(),
-				envelope.timestamp(), threadRootOf(content), replyToOf(content), replacesOf(content));
+				envelope.timestamp(), threadRootOf(content), replyToOf(content), replacesOf(content), true);
 	}
 
 	public List<MatrixEvent> parseEvents(String json) {

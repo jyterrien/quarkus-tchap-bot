@@ -184,6 +184,8 @@ class SyncEventParserTest {
 		assertEquals("m.room.message", clear.type());
 		assertTrue(clear.content().contains("\"body\":\"hi\""));
 		assertEquals("$root", clear.threadRootId());
+		assertTrue(clear.encrypted());
+		assertFalse(envelope.encrypted());
 	}
 
 	@Test
