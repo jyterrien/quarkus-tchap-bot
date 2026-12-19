@@ -5,15 +5,16 @@ import org.jboss.logging.Logger;
 
 /**
  * Recorder pour transmettre au runtime des valeurs calculées au build time.
- * Pour le MVP, il ne fait que journaliser le démarrage de l'extension. Sera
- * utilisé plus tard pour la sélection de stratégie crypto (E2EE).
+ * Pour l'instant, il ne fait que journaliser le démarrage de l'extension.
+ * L'état du chiffrement, propriété du runtime, est journalisé par
+ * TchapLifecycle.
  */
 @Recorder
 public class TchapRecorder {
 
 	private static final Logger LOG = Logger.getLogger(TchapRecorder.class);
 
-	public void logStartup(boolean cryptoEnabled) {
-		LOG.infof("Tchap Bot extension active (crypto=%s)", cryptoEnabled);
+	public void logStartup() {
+		LOG.info("Tchap Bot extension active");
 	}
 }

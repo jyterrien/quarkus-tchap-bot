@@ -22,7 +22,7 @@ public class TchapProcessor {
 	@BuildStep
 	TchapFeatureBuildItem tchapFeature(TchapBuildTimeConfig buildTimeConfig) {
 		// La référence à TchapConfig force Quarkus à l'enregistrer comme bean CDI.
-		return new TchapFeatureBuildItem(false);
+		return new TchapFeatureBuildItem();
 	}
 
 	@BuildStep
@@ -37,11 +37,16 @@ public class TchapProcessor {
 	@BuildStep
 	void registerJacksonModules(BuildProducer<ServiceProviderBuildItem> services) {
 		services.produce(ServiceProviderBuildItem.allProvidersFromClassPath("com.fasterxml.jackson.databind.Module"));
+		// Implémentations du chiffrement : le client les cherche par ServiceLoader
+		services.produce(
+				ServiceProviderBuildItem.allProvidersFromClassPath("fr.gouv.tchap.matrix.crypto.CryptoService"));
 	}
 
 	@BuildStep
 	@Record(STATIC_INIT)
 	void logStartup(TchapRecorder recorder, TchapBuildTimeConfig config) {
-		recorder.logStartup(false);
+		// Le chiffrement se configure au runtime : son état est journalisé au démarrage
+		// par TchapLifecycle
+		recorder.logStartup();
 	}
 }

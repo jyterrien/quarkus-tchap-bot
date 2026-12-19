@@ -131,10 +131,16 @@ public interface TchapConfig {
 		Optional<String> password();
 
 		/**
-		 * Nom de l'appareil affiché pour la session du bot (mode {@code password}).
+		 * Nom de l'appareil affiché pour la session du bot (mode {@code password}). Par
+		 * défaut, le nom de l'application ({@code quarkus.application.name}, soit
+		 * l'artifactId du projet) : plusieurs bots d'un même compte ou d'un même
+		 * serveur se distinguent ainsi dans la liste des sessions.
+		 * {@code quarkus-tchap-bot} si l'application n'a pas de nom. Il n'est envoyé
+		 * qu'à la connexion : une session conservée (identifiants sur fichier) garde
+		 * son nom d'origine.
 		 */
 		@WithName("device-name")
-		@WithDefault("quarkus-tchap-bot")
+		@WithDefault("${quarkus.application.name:quarkus-tchap-bot}")
 		String deviceName();
 
 		/**
