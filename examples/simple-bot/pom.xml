@@ -17,12 +17,11 @@
             <groupId>fr.gouv.tchap</groupId>
             <artifactId>quarkus-tchap-bot</artifactId>
         </dependency>
-        <!--
         <dependency>
             <groupId>fr.gouv.tchap</groupId>
             <artifactId>matrix-crypto-wasm-jvm</artifactId>
             <version>0.1.0-SNAPSHOT</version>
-        </dependency>-->
+        </dependency>
 
         <!-- Quarkus runtime minimal -->
         <dependency>
