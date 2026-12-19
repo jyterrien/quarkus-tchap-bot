@@ -17,7 +17,9 @@ import fr.gouv.tchap.matrix.crypto.CryptoService;
 import fr.gouv.tchap.matrix.crypto.CryptoStateStore;
 import fr.gouv.tchap.matrix.exception.MatrixException;
 import fr.gouv.tchap.matrix.transport.HttpTransport;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -137,5 +139,44 @@ class DefaultMatrixClientCryptoTest {
 		assertInstanceOf(MatrixException.class, e.getCause());
 		verify(transport, never()).post(any(), any(), any());
 		verify(transport, never()).put(any(), any(), any());
+	}
+
+	@Test
+	void eventObservers_runWithTheStarterClassLoader_evenWhenTheServiceStartsOnAnotherThread() throws Exception {
+		// Le service termine son démarrage sur un thread au chargeur système (pool
+		// commun)
+		doReturn(CompletableFuture.supplyAsync(() -> (Void) null, task -> {
+			Thread thread = new Thread(task, "crypto-callback");
+			thread.setContextClassLoader(ClassLoader.getSystemClassLoader());
+			thread.start();
+		})).when(crypto).start(any());
+		doReturn(CompletableFuture.completedFuture(null)).when(crypto).onSync(any());
+		List<ClassLoader> loaders = new CopyOnWriteArrayList<>();
+		String sync = "{\"next_batch\":\"s1\",\"rooms\":{\"join\":{\"!r:s\":{\"timeline\":{\"events\":["
+				+ "{\"event_id\":\"$e1\",\"sender\":\"@u:s\",\"type\":\"m.room.message\",\"origin_server_ts\":1,"
+				+ "\"content\":{\"msgtype\":\"m.text\",\"body\":\"hi\"}}]}}}}}";
+		HttpTransport transport = scriptedGet(WHOAMI, sync);
+		DefaultMatrixClient client = new DefaultMatrixClient(transport, new StaticTokenProvider("tok"), "@bot:s",
+				new InMemorySyncTokenStore(), ev -> loaders.add(Thread.currentThread().getContextClassLoader()),
+				MatrixClientOptions.defaults(), new CryptoOptions(crypto, null, store, key));
+		ClassLoader starterLoader = new ClassLoader(getClass().getClassLoader()) {
+		};
+		ClassLoader previous = Thread.currentThread().getContextClassLoader();
+		Thread.currentThread().setContextClassLoader(starterLoader);
+		try {
+			client.start().toCompletableFuture().join();
+		} finally {
+			Thread.currentThread().setContextClassLoader(previous);
+		}
+		try {
+			long deadline = System.nanoTime() + 5_000_000_000L;
+			while (loaders.isEmpty() && System.nanoTime() < deadline) {
+				Thread.sleep(10);
+			}
+			assertFalse(loaders.isEmpty());
+			assertSame(starterLoader, loaders.get(0));
+		} finally {
+			client.stop().toCompletableFuture().join();
+		}
 	}
 }

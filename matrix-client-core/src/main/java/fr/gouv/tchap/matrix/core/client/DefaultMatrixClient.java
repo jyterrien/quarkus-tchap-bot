@@ -253,6 +253,10 @@ public class DefaultMatrixClient implements MatrixClient {
 		status.set(ClientStatus.STARTING);
 		// compareAndSet : une panne définitive survenue pendant le démarrage ne doit
 		// pas être écrasée
+		// La boucle démarre à la suite d'étapes asynchrones, sur un thread qui n'a pas
+		// le chargeur de classes de l'application : c'est celui de l'appelant qui
+		// compte
+		syncEngine.useContextClassLoader(Thread.currentThread().getContextClassLoader());
 		CompletionStage<Void> ready = crypto == null ? CompletableFuture.completedFuture(null) : startCrypto();
 		return ready.thenCompose(v -> syncEngine.start())
 				.thenRun(() -> status.compareAndSet(ClientStatus.STARTING, ClientStatus.RUNNING));

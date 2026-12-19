@@ -123,4 +123,19 @@ class DefaultMatrixClientCryptoTest {
 		options.storeKey()[1] = 9;
 		assertEquals(0, options.storeKey()[1]);
 	}
+
+	@Test
+	void roomMedia_inAnEncryptedRoom_isRefusedBeforeTheUpload() {
+		HttpTransport transport = mock(HttpTransport.class);
+		doReturn(CompletableFuture.completedFuture("{\"algorithm\":\"m.megolm.v1.aes-sha2\"}")).when(transport).get(
+				org.mockito.ArgumentMatchers.eq("/_matrix/client/v3/rooms/%21r%3As/state/m.room.encryption"), any());
+		DefaultMatrixClient client = client(transport);
+
+		CompletionException e = assertThrows(CompletionException.class, () -> client.room("!r:s")
+				.sendMedia(new byte[]{1}, "image/png", "p.png", null).toCompletableFuture().join());
+
+		assertInstanceOf(MatrixException.class, e.getCause());
+		verify(transport, never()).post(any(), any(), any());
+		verify(transport, never()).put(any(), any(), any());
+	}
 }

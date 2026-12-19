@@ -127,6 +127,19 @@ public class SyncEngine {
 	/** Null = pas de chiffrement. Jamais fermé par le moteur. */
 	private volatile CryptoService crypto;
 
+	/** Null : celui du thread qui appelle {@link #start()}. */
+	private volatile ClassLoader contextLoader;
+
+	/**
+	 * Chargeur de classes du thread de la boucle, et donc des observers qu'elle
+	 * déclenche. À fixer quand {@link #start()} peut être appelé depuis un thread
+	 * qui n'a pas celui de l'application (suite d'une étape asynchrone, pool
+	 * commun).
+	 */
+	public void useContextClassLoader(ClassLoader loader) {
+		this.contextLoader = loader;
+	}
+
 	/**
 	 * Événements chiffrés dont la clé manque, rejoués quand des événements
 	 * to-device arrivent. Non persistés : perdus à l'arrêt du processus.
@@ -193,6 +206,12 @@ public class SyncEngine {
 	public CompletionStage<Void> start() {
 		if (!running.compareAndSet(false, true))
 			return CompletableFuture.completedFuture(null);
+		// Le thread de la boucle reçoit le chargeur de classes de celui qui démarre
+		// (Quarkus : celui de l'application) : les observers qu'il déclenche en ont
+		// besoin pour retrouver les classes de l'extension
+		ClassLoader contextLoader = this.contextLoader != null
+				? this.contextLoader
+				: Thread.currentThread().getContextClassLoader();
 		return tokenStore.load().thenCompose(opt -> {
 			currentToken = opt.orElse(null);
 			lastSuccess = null;
@@ -203,6 +222,7 @@ public class SyncEngine {
 			executor = Executors.newSingleThreadScheduledExecutor(r -> {
 				Thread t = new Thread(r, "tchap-sync");
 				t.setDaemon(true);
+				t.setContextClassLoader(contextLoader);
 				return t;
 			});
 			schedule(0);
@@ -456,8 +476,39 @@ public class SyncEngine {
 	 * échouer la réponse (nouvel essai) au lieu de figer la boucle. La copie évite
 	 * de modifier le futur de l'appelé.
 	 */
-	private static <T> CompletionStage<T> withCryptoTimeout(CompletionStage<T> stage) {
-		return stage.toCompletableFuture().copy().orTimeout(CRYPTO_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+	private <T> CompletionStage<T> withCryptoTimeout(CompletionStage<T> stage) {
+		return onEngineThread(
+				stage.toCompletableFuture().copy().orTimeout(CRYPTO_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS));
+	}
+
+	/**
+	 * Reprend le traitement sur le thread de la boucle. Le chiffrement termine ses
+	 * étapes sur ses propres threads (pool commun, délai d'attente) : sans ce
+	 * retour, la livraison des événements s'y ferait, avec un chargeur de classes
+	 * qui ne voit pas celui de l'application, et sans l'ordre ni l'isolation que
+	 * donne un thread unique.
+	 */
+	private <T> CompletionStage<T> onEngineThread(CompletionStage<T> stage) {
+		ScheduledExecutorService ex = executor;
+		if (ex == null) {
+			return stage;
+		}
+		CompletableFuture<T> resumed = new CompletableFuture<>();
+		stage.whenComplete((value, error) -> {
+			try {
+				ex.execute(() -> {
+					if (error != null) {
+						resumed.completeExceptionally(error);
+					} else {
+						resumed.complete(value);
+					}
+				});
+			} catch (RejectedExecutionException e) {
+				// Moteur arrêté : la réponse est abandonnée
+				resumed.completeExceptionally(error != null ? error : e);
+			}
+		});
+		return resumed;
 	}
 
 	private void enqueue(MatrixEvent ev) {

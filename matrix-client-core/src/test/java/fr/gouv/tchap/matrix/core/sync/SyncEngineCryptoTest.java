@@ -282,4 +282,40 @@ class SyncEngineCryptoTest {
 			engine.stop().toCompletableFuture().join();
 		}
 	}
+
+	@Test
+	void eventsAreDeliveredOnTheEngineThread_withTheStarterClassLoader_evenIfCryptoCompletesElsewhere()
+			throws Exception {
+		FakeCrypto crypto = new FakeCrypto();
+		crypto.decryptor = ev -> CompletableFuture.supplyAsync(
+				() -> DecryptionResult.decrypted("m.room.message", CLEAR, null, null),
+				task -> new Thread(task, "crypto-callback").start());
+		crypto.syncHandler = json -> CompletableFuture.supplyAsync(() -> null,
+				task -> new Thread(task, "crypto-callback").start());
+		List<String> threads = new CopyOnWriteArrayList<>();
+		List<ClassLoader> loaders = new CopyOnWriteArrayList<>();
+		HttpTransport transport = scriptedGet(response(1, false, event("$e1", "m.room.encrypted")));
+		SyncEngine engine = new SyncEngine(new MatrixHttpApi(transport, "tok"), new InMemorySyncTokenStore(), ev -> {
+			threads.add(Thread.currentThread().getName());
+			loaders.add(Thread.currentThread().getContextClassLoader());
+		}, 0, 100);
+		engine.useCrypto(crypto);
+		ClassLoader starterLoader = new ClassLoader(getClass().getClassLoader()) {
+		};
+		ClassLoader previous = Thread.currentThread().getContextClassLoader();
+		Thread.currentThread().setContextClassLoader(starterLoader);
+		try {
+			engine.start().toCompletableFuture().join();
+		} finally {
+			Thread.currentThread().setContextClassLoader(previous);
+		}
+		try {
+			eventually(() -> !threads.isEmpty());
+		} finally {
+			engine.stop().toCompletableFuture().join();
+		}
+
+		assertEquals("tchap-sync", threads.get(0));
+		assertSame(starterLoader, loaders.get(0));
+	}
 }
