@@ -77,8 +77,8 @@ public class TchapClientProducer {
 	/**
 	 * Magasin de l'état du chiffrement selon {@code quarkus.tchap.crypto.store}.
 	 * Créé seulement quand le chiffrement est actif (il n'est demandé que par
-	 * {@code Instance#get}). {@code @DefaultBean} : une application peut fournir son
-	 * propre bean CryptoStateStore, qui remplace alors celui-ci.
+	 * {@code Instance#get}). {@code @DefaultBean} : une application peut fournir
+	 * son propre bean CryptoStateStore, qui remplace alors celui-ci.
 	 */
 	@Produces
 	@Singleton

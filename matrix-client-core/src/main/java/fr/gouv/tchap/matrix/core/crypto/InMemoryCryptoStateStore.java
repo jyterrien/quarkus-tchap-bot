@@ -25,7 +25,8 @@ public class InMemoryCryptoStateStore implements CryptoStateStore {
 
 	@Override
 	public void put(String key, byte[] value) {
-		entries.put(Objects.requireNonNull(key, "key is required"), Objects.requireNonNull(value, "value is required").clone());
+		entries.put(Objects.requireNonNull(key, "key is required"),
+				Objects.requireNonNull(value, "value is required").clone());
 	}
 
 	@Override

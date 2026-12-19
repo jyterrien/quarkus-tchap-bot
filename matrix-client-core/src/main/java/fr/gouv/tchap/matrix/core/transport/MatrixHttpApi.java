@@ -36,6 +36,8 @@ import java.util.function.Function;
  */
 public class MatrixHttpApi implements MatrixRequestExecutor {
 
+	private static final System.Logger LOG = System.getLogger(MatrixHttpApi.class.getName());
+
 	private static final String API_PREFIX = "/_matrix/client/v3";
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -99,6 +101,32 @@ public class MatrixHttpApi implements MatrixRequestExecutor {
 	 */
 	@Override
 	public CompletionStage<String> request(String method, String path, String jsonBody) {
+		return dispatch(method, path, jsonBody).whenComplete((response, error) -> {
+			if (error != null) {
+				// Le message du serveur seul ne dit pas quelle requête a échoué
+				Throwable cause = error;
+				while (cause instanceof CompletionException && cause.getCause() != null) {
+					cause = cause.getCause();
+				}
+				LOG.log(System.Logger.Level.WARNING, "Request {0} {1} failed: {2}", method, path, cause.getMessage());
+				if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
+					LOG.log(System.Logger.Level.DEBUG, "Body of the failed request {0} {1}: {2}", method, path,
+							truncate(jsonBody, 500));
+				}
+			} else if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
+				LOG.log(System.Logger.Level.DEBUG, "Request {0} {1} OK", method, path);
+			}
+		});
+	}
+
+	private static String truncate(String text, int max) {
+		if (text == null) {
+			return "<no body>";
+		}
+		return text.length() <= max ? text : text.substring(0, max) + "... (" + text.length() + " chars)";
+	}
+
+	private CompletionStage<String> dispatch(String method, String path, String jsonBody) {
 		final String checked;
 		try {
 			checked = checkExecutorPath(path);

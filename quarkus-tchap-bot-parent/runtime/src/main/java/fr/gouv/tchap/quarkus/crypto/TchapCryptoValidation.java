@@ -9,9 +9,9 @@ import org.jboss.logging.Logger;
 
 /**
  * Cohérence de la configuration du chiffrement, vérifiée au démarrage : une
- * erreur ici évite de perdre l'identité de l'appareil, ou de démarrer un bot qui
- * ne recevrait jamais les clés. Sans dépendance à CDI : testable sans démarrer
- * Quarkus.
+ * erreur ici évite de perdre l'identité de l'appareil, ou de démarrer un bot
+ * qui ne recevrait jamais les clés. Sans dépendance à CDI : testable sans
+ * démarrer Quarkus.
  */
 public final class TchapCryptoValidation {
 
@@ -79,17 +79,24 @@ public final class TchapCryptoValidation {
 	}
 
 	/**
-	 * Configurations suspectes mais peut-être voulues : une application peut fournir
-	 * son propre magasin d'identifiants, que la configuration ne montre pas.
+	 * Configurations suspectes mais peut-être voulues : une application peut
+	 * fournir son propre magasin d'identifiants, que la configuration ne montre
+	 * pas.
 	 */
 	static List<String> warnings(TchapConfig config) {
 		List<String> warnings = new ArrayList<>();
 		TchapConfig.CryptoConfig crypto = config.crypto();
 		if (crypto.enabled() && crypto.store() == TchapConfig.CryptoConfig.StoreType.FILE
 				&& isNewDeviceAtEachStart(config)) {
-			warnings.add("The encryption state is kept (quarkus.tchap.crypto.store=file) but the bot logs in with a new "
-					+ "device at each start (auth.mode=password, auth.store=memory): the kept keys belong to a "
-					+ "previous device. Use quarkus.tchap.auth.store=file, or provide your own CredentialStore.");
+			warnings.add(
+					"The encryption state is kept (quarkus.tchap.crypto.store=file) but the bot logs in with a new "
+							+ "device at each start (auth.mode=password, auth.store=memory): the kept keys belong to a "
+							+ "previous device. Use quarkus.tchap.auth.store=file, or provide your own CredentialStore.");
+		}
+		if (crypto.enabled() && config.sync().store() == TchapConfig.SyncConfig.StoreType.MEMORY) {
+			warnings.add("quarkus.tchap.sync.store=memory: the sync token is lost at each restart while the encryption "
+					+ "state is kept, so the bot restarts from a full sync and may miss device changes that happened "
+					+ "while it was stopped. Use quarkus.tchap.sync.store=file with the encryption.");
 		}
 		return warnings;
 	}

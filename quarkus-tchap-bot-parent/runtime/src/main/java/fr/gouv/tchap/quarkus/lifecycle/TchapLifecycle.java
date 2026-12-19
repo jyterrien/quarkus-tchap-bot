@@ -38,6 +38,10 @@ public class TchapLifecycle {
 	private volatile boolean syncStarted;
 
 	void onStart(@Observes StartupEvent event) {
+		LOG.infof("End-to-end encryption: %s",
+				config.crypto().enabled()
+						? "enabled (state store: " + config.crypto().store().name().toLowerCase() + ")"
+						: "disabled");
 		// Les salons nommés sont rejoints même si la synchronisation est désactivée :
 		// on veut pouvoir y écrire
 		boolean anyRoomAvailable = rooms.initialize();

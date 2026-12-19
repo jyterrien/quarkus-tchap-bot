@@ -23,6 +23,7 @@ class TchapCryptoValidationTest {
 		TchapConfig.AuthConfig.Mode mode = TchapConfig.AuthConfig.Mode.TOKEN;
 		TchapConfig.AuthConfig.StoreType authStore = TchapConfig.AuthConfig.StoreType.MEMORY;
 		Optional<Boolean> logout = Optional.empty();
+		TchapConfig.SyncConfig.StoreType syncStore = TchapConfig.SyncConfig.StoreType.FILE;
 
 		TchapConfig build() {
 			TchapConfig config = mock(TchapConfig.class);
@@ -36,6 +37,7 @@ class TchapCryptoValidationTest {
 			when(crypto.store()).thenReturn(cryptoStore);
 			when(crypto.storeKey()).thenReturn(key);
 			when(syncConfig.enabled()).thenReturn(sync);
+			when(syncConfig.store()).thenReturn(syncStore);
 			when(auth.mode()).thenReturn(mode);
 			when(auth.store()).thenReturn(authStore);
 			when(auth.logoutOnShutdown()).thenReturn(logout);
@@ -186,5 +188,20 @@ class TchapCryptoValidationTest {
 		assertEquals(1, TchapCryptoValidation.warnings(setup.build()).size());
 		assertDoesNotThrow(() -> TchapCryptoValidation.validate(setup.build()));
 		assertEquals(List.of(), TchapCryptoValidation.warnings(new Setup().build()));
+	}
+
+	@Test
+	void memorySyncToken_withEncryption_isOnlyAWarning() {
+		Setup setup = new Setup();
+		setup.syncStore = TchapConfig.SyncConfig.StoreType.MEMORY;
+
+		assertEquals(List.of(), problems(setup));
+		List<String> warnings = TchapCryptoValidation.warnings(setup.build());
+		assertEquals(1, warnings.size());
+		assertTrue(warnings.get(0).contains("sync.store"));
+		assertDoesNotThrow(() -> TchapCryptoValidation.validate(setup.build()));
+
+		setup.enabled = false;
+		assertEquals(List.of(), TchapCryptoValidation.warnings(setup.build()));
 	}
 }

@@ -36,8 +36,8 @@ import java.util.Optional;
  * <p>
  * Les valeurs sont opaques : ce magasin ne les chiffre pas, c'est le service de
  * chiffrement qui protège les secrets (voir {@code CryptoContext#storeKey()}).
- * Répertoire et fichiers sont créés lisibles par leur seul propriétaire quand le
- * système le permet. Écriture atomique (fichier temporaire, synchronisé sur
+ * Répertoire et fichiers sont créés lisibles par leur seul propriétaire quand
+ * le système le permet. Écriture atomique (fichier temporaire, synchronisé sur
  * disque, puis renommage) : un arrêt brutal laisse l'ancienne ou la nouvelle
  * valeur, jamais un fichier tronqué.
  *
@@ -50,7 +50,9 @@ public class FileCryptoStateStore implements CryptoStateStore {
 	private static final System.Logger LOG = System.getLogger(FileCryptoStateStore.class.getName());
 	private static final String SUFFIX = ".bin";
 	private static final String TMP_SUFFIX = ".tmp";
-	/** Borne de lecture d'une clé : un fichier étranger ne fait pas allouer plus. */
+	/**
+	 * Borne de lecture d'une clé : un fichier étranger ne fait pas allouer plus.
+	 */
 	private static final int MAX_KEY_BYTES = 64 * 1024;
 
 	private final Path directory;
@@ -138,7 +140,10 @@ public class FileCryptoStateStore implements CryptoStateStore {
 		return keys;
 	}
 
-	/** Clé inscrite en tête d'un fichier ; null (et avertissement) s'il n'en est pas un. */
+	/**
+	 * Clé inscrite en tête d'un fichier ; null (et avertissement) s'il n'en est pas
+	 * un.
+	 */
 	private static String readKey(Path file) {
 		try (InputStream in = Files.newInputStream(file); DataInputStream data = new DataInputStream(in)) {
 			int length = data.readInt();

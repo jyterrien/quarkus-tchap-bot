@@ -279,10 +279,10 @@ public interface TchapConfig {
 		 * Stockage de l'état du chiffrement (identité de l'appareil, sessions, clés de
 		 * salon). {@code file} (défaut) : voir {@code store-path} ; l'appareil doit
 		 * être conservé (mode {@code token}, ou mode {@code password} avec
-		 * {@code auth.store=file}). {@code memory} : état perdu à l'arrêt, donc
-		 * réservé au mode {@code password} avec {@code auth.store=memory} (nouvel
-		 * appareil à chaque démarrage). Pour un autre stockage, fournir son propre
-		 * bean {@code CryptoStateStore} : il remplace celui de l'extension.
+		 * {@code auth.store=file}). {@code memory} : état perdu à l'arrêt, donc réservé
+		 * au mode {@code password} avec {@code auth.store=memory} (nouvel appareil à
+		 * chaque démarrage). Pour un autre stockage, fournir son propre bean
+		 * {@code CryptoStateStore} : il remplace celui de l'extension.
 		 */
 		@WithDefault("file")
 		StoreType store();
@@ -298,10 +298,10 @@ public interface TchapConfig {
 
 		/**
 		 * Clé de chiffrement des secrets de l'état (32 octets encodés en base64, par
-		 * exemple {@code openssl rand -base64 32}). Obligatoire avec {@code store=file}.
-		 * À fournir par variable d'environnement ou secret, jamais en clair dans un
-		 * fichier versionné, ni stockée à côté de l'état. La perdre revient à perdre
-		 * l'identité de l'appareil.
+		 * exemple {@code openssl rand -base64 32}). Obligatoire avec
+		 * {@code store=file}. À fournir par variable d'environnement ou secret, jamais
+		 * en clair dans un fichier versionné, ni stockée à côté de l'état. La perdre
+		 * revient à perdre l'identité de l'appareil.
 		 */
 		@WithName("store-key")
 		Optional<String> storeKey();

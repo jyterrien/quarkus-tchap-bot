@@ -17,13 +17,18 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** Contrat de {@link CryptoStateStore}, vérifié sur les deux implémentations. */
+/**
+ * Contrat de {@link CryptoStateStore}, vérifié sur les deux implémentations.
+ */
 class CryptoStateStoreTest {
 
 	@TempDir
 	Path dir;
 
-	/** Le magasin à tester : « memory » ou « file » (dans un dossier propre au test). */
+	/**
+	 * Le magasin à tester : « memory » ou « file » (dans un dossier propre au
+	 * test).
+	 */
 	private CryptoStateStore store(String kind) {
 		return "memory".equals(kind) ? new InMemoryCryptoStateStore() : new FileCryptoStateStore(dir.resolve("state"));
 	}
@@ -33,7 +38,7 @@ class CryptoStateStoreTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
+	@ValueSource(strings = {"memory", "file"})
 	void putThenGet_returnsTheValue_andAbsentKeysAreEmpty(String kind) {
 		CryptoStateStore store = store(kind);
 
@@ -45,7 +50,7 @@ class CryptoStateStoreTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
+	@ValueSource(strings = {"memory", "file"})
 	void put_overwrites(String kind) {
 		CryptoStateStore store = store(kind);
 		store.put("k", bytes("one"));
@@ -57,7 +62,7 @@ class CryptoStateStoreTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
+	@ValueSource(strings = {"memory", "file"})
 	void emptyValue_isKept(String kind) {
 		CryptoStateStore store = store(kind);
 		store.put("k", new byte[0]);
@@ -66,7 +71,7 @@ class CryptoStateStoreTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
+	@ValueSource(strings = {"memory", "file"})
 	void delete_removesTheKey_andIgnoresAbsentOnes(String kind) {
 		CryptoStateStore store = store(kind);
 		store.put("k", bytes("v"));
@@ -79,7 +84,7 @@ class CryptoStateStoreTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
+	@ValueSource(strings = {"memory", "file"})
 	void keys_returnsThoseWithThePrefix(String kind) {
 		CryptoStateStore store = store(kind);
 		store.put("session:a", bytes("1"));
@@ -92,7 +97,7 @@ class CryptoStateStoreTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
+	@ValueSource(strings = {"memory", "file"})
 	void unusualKeys_areDistinctAndSafe(String kind) {
 		CryptoStateStore store = store(kind);
 		List<String> keys = List.of("Key", "key", "../../escape", "a/b\\c", "..", "clé:été:日本", "x".repeat(2_000),
@@ -108,7 +113,7 @@ class CryptoStateStoreTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
+	@ValueSource(strings = {"memory", "file"})
 	void values_areCopied(String kind) {
 		CryptoStateStore store = store(kind);
 		byte[] value = bytes("abc");
@@ -122,7 +127,7 @@ class CryptoStateStoreTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "memory", "file" })
+	@ValueSource(strings = {"memory", "file"})
 	void nullAndEmptyKeys_areRejected(String kind) {
 		CryptoStateStore store = store(kind);
 
@@ -185,7 +190,7 @@ class CryptoStateStoreTest {
 		FileCryptoStateStore store = new FileCryptoStateStore(state);
 		store.put("real", bytes("v"));
 		Files.write(state.resolve("garbage.bin"), bytes("not a state file"));
-		Files.write(state.resolve("short.bin"), new byte[] { 1 });
+		Files.write(state.resolve("short.bin"), new byte[]{1});
 		Files.write(state.resolve("notes.txt"), bytes("hello"));
 
 		assertEquals(List.of("real"), store.keys(""));
@@ -204,7 +209,8 @@ class CryptoStateStoreTest {
 			fileOfA = all.get(0);
 			fileOfB = all.get(1);
 		}
-		// Un fichier recopié sous le nom d'une autre clé ne doit pas être pris pour elle
+		// Un fichier recopié sous le nom d'une autre clé ne doit pas être pris pour
+		// elle
 		byte[] content = Files.readAllBytes(fileOfA);
 		Files.write(fileOfB, content);
 
